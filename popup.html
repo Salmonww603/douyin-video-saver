@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Douyin Video Saver</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <!-- 头部 -->
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">▶</span>
+        <div>
+          <h1>Douyin Video Saver</h1>
+          <p class="subtitle">保存当前播放的视频</p>
+        </div>
+      </div>
+    </header>
+
+    <!-- 合规提示条 -->
+    <div class="notice-bar">
+      <span class="notice-icon">ℹ</span>
+      <span>仅下载当前页面正在播放的视频，保留原始水印，供个人离线收藏</span>
+    </div>
+
+    <!-- 当前视频区域 -->
+    <section class="section">
+      <div class="section-title">当前页面视频</div>
+      <div id="videoCard" class="video-card hidden">
+        <div class="video-info">
+          <div id="platformBadge" class="platform-badge">抖音</div>
+          <div class="video-details">
+            <div id="videoTitle" class="video-title">加载中...</div>
+            <div id="videoAuthor" class="video-author"></div>
+            <div id="videoFormat" class="video-format"></div>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button id="downloadBtn" class="btn-download">
+            <span class="btn-icon">↓</span>
+            <span>下载到本地</span>
+          </button>
+          <button id="copyLinkBtn" class="btn-copy" title="复制视频链接，便于手动下载">复制链接</button>
+        </div>
+        <div id="downloadStatus" class="download-status hidden"></div>
+      </div>
+      <div id="noVideo" class="empty-state">
+        <div class="empty-icon">📹</div>
+        <p>未检测到视频</p>
+        <p class="empty-hint">请在抖音网页版打开一个正在播放的视频页面</p>
+      </div>
+
+    </section>
+
+    <!-- 诊断区：默认隐藏，点页脚「诊断」展开 -->
+    <div id="debugWrap" class="debug-wrap hidden">
+      <details id="debugBox" class="debug-box">
+        <summary>调试信息（排查识别问题）</summary>
+        <div class="debug-content">
+          <div class="debug-row"><span class="debug-key">目标ID</span><span id="debugVideoId" class="debug-val">-</span></div>
+          <div class="debug-row"><span class="debug-key">匹配ID</span><span id="debugMatchedId" class="debug-val">-</span></div>
+          <div class="debug-row"><span class="debug-key">来源</span><span id="debugSource" class="debug-val">-</span></div>
+          <div class="debug-row"><span class="debug-key">地址</span><span id="debugUrl" class="debug-val debug-url">-</span></div>
+          <div class="debug-row"><span class="debug-key">候选</span><span id="debugCount" class="debug-val">-</span></div>
+          <div class="debug-row"><span class="debug-key">实测</span><span id="debugPerf" class="debug-val">-</span></div>
+          <div class="debug-row"><span class="debug-key">探测</span><span id="debugProbe" class="debug-val">-</span></div>
+          <div class="debug-row"><span class="debug-key">锚点</span><span id="debugAnchor" class="debug-val">-</span></div>
+          <div class="debug-actions">
+            <button id="copyDiagBtn" class="btn-diag">复制诊断报告</button>
+            <span class="debug-hint">发开发者排查用</span>
+          </div>
+          <div id="diagStatus" class="diag-status hidden"></div>
+        </div>
+      </details>
+    </div>
+
+    <!-- 下载历史区域 -->
+    <section class="section">
+      <div class="section-header">
+        <div class="section-title">下载历史</div>
+        <button id="clearHistoryBtn" class="btn-clear">清空</button>
+      </div>
+      <div id="historyList" class="history-list">
+        <div class="empty-history">暂无下载记录</div>
+      </div>
+    </section>
+
+    <!-- 底部 -->
+    <footer class="footer">
+      <span>数据仅保存在本地浏览器</span>
+      <span class="footer-links">
+        <a href="#" id="debugToggle">诊断</a>
+        <a href="#" id="readmeLink">使用说明</a>
+      </span>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
