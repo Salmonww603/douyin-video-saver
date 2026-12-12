@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Douyin Video Saver",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "保存正在观看的抖音视频到本地，保留原始水印，用于个人离线收藏。仅下载当前页面正在播放的单个视频。",
   "permissions": [
     "downloads",

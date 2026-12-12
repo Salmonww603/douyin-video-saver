@@ -27,6 +27,7 @@ var debugMatchedId = document.getElementById('debugMatchedId');
 var debugProbe = document.getElementById('debugProbe');
 var debugPerf = document.getElementById('debugPerf');
 var debugAnchor = document.getElementById('debugAnchor');
+var debugLock = document.getElementById('debugLock');
 var copyDiagBtn = document.getElementById('copyDiagBtn');
 var diagStatus = document.getElementById('diagStatus');
 
@@ -168,6 +169,21 @@ function fillDebug(video) {
   debugProbe.textContent = 'JSON 响应 ' + (video.apiHits || 0) + ' 次 / 视频对象 ' + (video.candidateCount || 0) + ' 个';
   debugAnchor.textContent = (video.activeVideoIndex >= 0 ? '第' + (video.activeVideoIndex + 1) + '个' : '无') +
     ' / 可见 ' + (video.activeVideoCount || 0) + ' 个 / 切换 ' + (video.switchSignals || 0) + ' 次';
+
+  // v1.6.3: 锁定时间与切换锚点，用于确认“文件名 + 视频内容”来自同一次快照
+  if (video.lockedAt) {
+    var fmtTime = function (ts) {
+      var d = new Date(ts);
+      return String(d.getHours()).padStart(2, '0') + ':' +
+        String(d.getMinutes()).padStart(2, '0') + ':' +
+        String(d.getSeconds()).padStart(2, '0');
+    };
+    debugLock.textContent = '流 ' + fmtTime(video.lockedAt) + ' / 锚点 ' +
+      (video.lockSwitchTime ? fmtTime(video.lockSwitchTime) : '首屏') +
+      (video.pendingSwitch ? ' / 待重锁' : '');
+  } else {
+    debugLock.textContent = '未锁定';
+  }
 }
 
 function showNoVideo() {

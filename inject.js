@@ -11,6 +11,8 @@
  * v1.5.0 思路（可见视频锚点）：弹层内滑动时 URL 不变、playing 事件慢一拍。
  *   改以"视口内面积最大、正在播放的 <video>"为唯一锚点，元数据从其祖先容器抓，
  *   流地址取切换后新请求且未被上一个视频用过的——彻底消除"稳定慢一个视频"。
+ * v1.6.3 修复：同一锚点锁定流地址与元数据，轮询只读取快照；切换时取最早未用流，
+ *   避免抖音预加载下一个视频导致"文件名对、视频内容错"。
  *
  * 合规边界：只读取当前页面已经加载/正在播放的视频流，不主动请求额外接口，
  * 不破解签名，不批量抓取，不去水印。
@@ -59,6 +61,9 @@
     activeVideoCount: 0,   // v1.5.0: 当前可见的 video 元素数
     activeVideoIndex: -1,  // v1.5.0: 被选为"当前视频"的 video 元素序号
     switchSignals: 0,      // v1.5.0: 检测到的视频切换信号次数
+    lockedAt: 0,           // v1.6.3: 当前流地址锁定时间
+    lockSwitchTime: 0,     // v1.6.3: 锁定对应的切换锚点
+    pendingSwitch: false,  // v1.6.3: 已收到播放事件，等待重新锁定
     updatedAt: 0
   };
 
@@ -124,6 +129,9 @@
       activeVideoCount: state.activeVideoCount,
       activeVideoIndex: state.activeVideoIndex,
       switchSignals: state.switchSignals,
+      lockedAt: state.lockedAt,
+      lockSwitchTime: state.lockSwitchTime,
+      pendingSwitch: state.pendingSwitch,
       idFields: diag.idFields,
       topKeys: keys.map(function (k) { return k + '(' + diag.keySamples[k] + ')'; }),
       urlSamples: diag.urlSamples,
@@ -300,7 +308,9 @@
 
   var activeVideoEl = null;      // 当前锚定的 video 元素
   var lastSwitchTime = 0;        // 最近一次视频切换的时刻
-  var usedStreamUrls = {};       // 已分配给某个视频的流，新视频不再复用
+  var lastSwitchSignalAt = 0;    // v1.6.3: 切换事件去抖
+  var usedStreamUrls = {};       // 已锁定给某个视频的流，新视频不再复用
+  var lockedStreamUrl = null;    // v1.6.3: 当前锚点已锁定的流地址
 
   function findActiveVideo() {
     var videos = document.querySelectorAll('video');
@@ -328,7 +338,7 @@
     return best;
   }
 
-  /** 为当前 video 挑流：元素直链优先；MSE 则从 streamLog 取切换后未用过的最近流 */
+  /** v1.6.3: 为当前 video 挑流。MSE 时取“切换后最早”的未用流，避免抓到预加载的下一个视频。 */
   function assignStreamToVideo(videoEl) {
     if (!videoEl) return [];
     var src = '';
@@ -338,15 +348,20 @@
       if (n) return [n];
     }
     var out = [];
-    // 时间窗口：切换前后一小段，排除更早的预加载残留。
-    // 切换后流请求可能晚于切换时刻，所以窗口向后延伸到"现在"。
-    // 首屏（lastSwitchTime=0 或刚 init）用更宽窗口，避免漏掉页面加载时的请求。
-    var floor = lastSwitchTime > 0 ? lastSwitchTime - 6000 : 0;
-    for (var i = streamLog.length - 1; i >= 0 && out.length < 5; i--) {
+    // 切换锚点由 onPlayEvent 记录，向前回看 1 秒覆盖本次切换触发的流请求。
+    var floor = lastSwitchTime > 0 ? lastSwitchTime - 1000 : 0;
+    for (var i = 0; i < streamLog.length && out.length < 5; i++) {
       var item = streamLog[i];
-      if (item.time < floor) break;
+      if (item.time < floor) continue;
       if (usedStreamUrls[item.url]) continue;
       out.push(item.url);
+    }
+    // 首屏或事件时序异常时，退回锚点之后最近的一小段，仍然只取未用流。
+    if (!out.length && lastSwitchTime > 0) {
+      for (var j = streamLog.length - 1; j >= 0 && out.length < 5; j--) {
+        if (streamLog[j].time < lastSwitchTime - 8000) break;
+        if (!usedStreamUrls[streamLog[j].url]) out.push(streamLog[j].url);
+      }
     }
     return out;
   }
@@ -354,6 +369,11 @@
   function resetForVideoSwitch() {
     state.switchSignals++;
     lastSwitchTime = Date.now();
+    // v1.6.3: 切换视频必须解除流锁定，否则会继续下载上一个视频
+    lockedStreamUrl = null;
+    state.lockedAt = 0;
+    state.lockSwitchTime = 0;
+    state.pendingSwitch = false;
     state.videoUrl = null;
     state.videoUrls = [];
     state.sourcePriority = 0;
@@ -387,6 +407,19 @@
     return true;
   }
 
+  /** v1.6.3: 只在真正锁定时消耗选中的流，避免轮询把当前流提前标记成“已用”。 */
+  function lockAndUpdate(best, urls, source, priority) {
+    if (!best) return false;
+    usedStreamUrls[best] = true;
+    lockedStreamUrl = best;
+    state.lockedAt = Date.now();
+    state.lockSwitchTime = lastSwitchTime;
+    state.pendingSwitch = false;
+    state.perfVideoCount = urls.length;
+    updateVideo(best, urls, null, source, priority);
+    return true;
+  }
+
   // ---------- v1.5.0 核心 3：以可见 video 为锚的综合探测 ----------
 
   function probeBrowserVideo() {
@@ -403,30 +436,26 @@
       resetForVideoSwitch();
     }
 
-    var urls = assignStreamToVideo(active);
-    if (urls.length) {
-      for (var u = 0; u < urls.length; u++) usedStreamUrls[urls[u]] = true;
-      state.perfVideoCount = urls.length;
-      var best = pickBestUrl(urls);
-      if (!state.cover && active.poster && /^https?:/i.test(active.poster)) state.cover = active.poster;
-      updateVideo(best, urls, null, '可见视频', 5);
+    // v1.6.3: 同一锚点已锁定流时，轮询只刷新元数据，绝不再换流。
+    // 这是“文件名对、视频内容错”的根因修复：预加载的下一个视频不能再覆盖当前流。
+    if (lockedStreamUrl && !state.pendingSwitch) {
+      // v1.6.3: 元数据也跟着锁走。轮询期间连标题都不刷新，
+      // 保证文件名与视频内容永远来自同一次快照。
       return;
     }
 
+    if (!state.cover && active.poster && /^https?:/i.test(active.poster)) state.cover = active.poster;
+
+    var urls = assignStreamToVideo(active);
+    if (urls.length && lockAndUpdate(pickBestUrl(urls), urls, '可见视频', 5)) return;
+
     // 兜底 1：非 blob 的 video 元素直链
     var elUrls = probeVideoElements();
-    if (elUrls.length) {
-      var freshEl = [];
-      for (var e = 0; e < elUrls.length; e++) {
-        if (!usedStreamUrls[elUrls[e]]) freshEl.push(elUrls[e]);
-      }
-      if (freshEl.length) {
-        for (var e2 = 0; e2 < freshEl.length; e2++) usedStreamUrls[freshEl[e2]] = true;
-        state.perfVideoCount = freshEl.length;
-        updateVideo(pickBestUrl(freshEl), freshEl, null, 'video元素', 3);
-        return;
-      }
+    var freshEl = [];
+    for (var e = 0; e < elUrls.length; e++) {
+      if (!usedStreamUrls[elUrls[e]]) freshEl.push(elUrls[e]);
     }
+    if (freshEl.length && lockAndUpdate(pickBestUrl(freshEl), freshEl, 'video元素', 3)) return;
 
     // 兜底 2：performance 里未用过的资源
     var perfUrls = collectPerfVideoUrls();
@@ -434,11 +463,7 @@
     for (var p = 0; p < perfUrls.length; p++) {
       if (!usedStreamUrls[perfUrls[p]]) fresh.push(perfUrls[p]);
     }
-    if (fresh.length) {
-      for (var q = 0; q < fresh.length; q++) usedStreamUrls[fresh[q]] = true;
-      state.perfVideoCount = fresh.length;
-      updateVideo(pickBestUrl(fresh), fresh, null, '浏览器资源', 2);
-    }
+    if (fresh.length) lockAndUpdate(pickBestUrl(fresh), fresh, '浏览器资源', 2);
   }
 
   // ---------- API hook 降级为辅助 + bug 修复 ----------
@@ -666,6 +691,9 @@
       activeVideoCount: state.activeVideoCount,
       activeVideoIndex: state.activeVideoIndex,
       switchSignals: state.switchSignals,
+      lockedAt: state.lockedAt,
+      lockSwitchTime: state.lockSwitchTime,
+      pendingSwitch: state.pendingSwitch,
       updatedAt: state.updatedAt
     };
   }
@@ -690,6 +718,11 @@
       activeVideoEl = null;
       usedStreamUrls = {};
       lastSwitchTime = Date.now();
+      lockedStreamUrl = null;
+      state.lockedAt = 0;
+      state.lockSwitchTime = 0;
+      state.pendingSwitch = false;
+      lastSwitchSignalAt = 0;
     }
   }
 
@@ -771,10 +804,19 @@
   function onPlayEvent(e) {
     var v = e.target;
     if (!v || v.tagName !== 'VIDEO') return;
-    // 让新流的请求先进 streamLog，再做锚定
+    var now = Date.now();
+    // 一次切换会连发多个事件（loadstart/playing/durationchange...），去抖避免反复换流
+    if (now - lastSwitchSignalAt < 500) return;
+    lastSwitchSignalAt = now;
+    // 让新流的请求先进 streamLog，再做锚定。
+    // 锚点向前回看 500ms，覆盖事件触发前后的流请求。
     setTimeout(function () {
       state.switchSignals++;
-      lastSwitchTime = Date.now();
+      lastSwitchTime = now - 500;
+      lockedStreamUrl = null;
+      state.lockedAt = 0;
+      state.lockSwitchTime = 0;
+      state.pendingSwitch = true;
       probeBrowserVideo();
     }, 180);
   }
